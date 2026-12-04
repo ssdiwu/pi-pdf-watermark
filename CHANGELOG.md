@@ -6,6 +6,15 @@ For new releases, use headings in the format `## [x.y.z] - YYYY-MM-DD`. When an 
 
 ## [Unreleased]
 
+### Changed
+
+- The script now refuses an input and output that point at the same file — including `-o` naming the input itself, a symlink to it, or paths that normalize to the same file. It reports the clash and exits with code 1 without writing anything, instead of overwriting the original.
+- Output is written atomically: a temporary file in the target directory is written first and only then moved into place, so a failed write leaves neither a partial file nor a false success.
+
+### Fixed
+
+- The `fc-list` fallback now actually runs when no Chinese font is found in the common paths. That branch used an unimported `subprocess` and always failed, so users were told to install a font package even when `fc-list` listed usable ones.
+
 ## [1.0.2] - 2026-11-25
 
 ### Changed

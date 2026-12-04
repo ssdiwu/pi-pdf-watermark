@@ -14,13 +14,19 @@ import io
 import math
 import argparse
 import os
+import subprocess
 import sys
+import tempfile
 
 from reportlab.pdfgen import canvas
 from reportlab.lib.colors import Color
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from pypdf import PdfReader, PdfWriter
+
+
+class SamePathError(ValueError):
+    """输入与输出解析到同一个文件时抛出。"""
 
 
 def find_chinese_font():
@@ -105,6 +111,50 @@ def create_watermark_page(text, mode, angle, font_size, opacity, color, w, h):
     return PdfReader(packet).pages[0]
 
 
+def resolve_output_path(src_path, dst_path=None):
+    """未指定输出路径时按输入文件名派生默认输出路径。"""
+    if dst_path is not None:
+        return dst_path
+    base, ext = os.path.splitext(src_path)
+    return f"{base}_水印版{ext}"
+
+
+def ensure_distinct_paths(src_path, dst_path):
+    """拒绝输入与输出指向同一文件，返回输出的真实绝对路径。
+
+    比较前先把两端都解析成真实绝对路径，因此 `..`、相对路径和符号链接
+    都会被展开；输出文件通常尚不存在，故不能用 os.path.samefile。
+    """
+    src_real = os.path.realpath(os.path.abspath(src_path))
+    dst_real = os.path.realpath(os.path.abspath(dst_path))
+    if src_real == dst_real:
+        raise SamePathError(
+            f"输入输出同路径，已停止且未写任何文件：{src_path} 与 {dst_path} "
+            f"都指向 {src_real}。请换一个输出路径，不要覆盖输入文件。"
+        )
+    parent = os.path.dirname(dst_real)
+    if not os.path.isdir(parent):
+        raise ValueError(f"输出目录不存在: {parent}")
+    return dst_real
+
+
+def write_atomically(writer, dst_real):
+    """先写同目录临时文件，成功后再用 os.replace 原子替换目标路径。"""
+    parent = os.path.dirname(dst_real)
+    tmp = tempfile.NamedTemporaryFile(delete=False, dir=parent, suffix=".pdf")
+    tmp_path = tmp.name
+    try:
+        with tmp:
+            writer.write(tmp)
+        os.replace(tmp_path, dst_real)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def add_watermark(src_path, text, **kwargs):
     """
     给 PDF 添加水印。
@@ -120,20 +170,20 @@ def add_watermark(src_path, text, **kwargs):
       dst_path: 输出路径（默认 自动加 _水印版 后缀）
 
     返回:
-      输出文件路径
+      输出文件路径（与传入的 dst_path 一致）
+
+    异常:
+      SamePathError: 输入与输出解析到同一文件，此时不写任何文件。
     """
     mode = kwargs.get("mode", "tile")
     angle = kwargs.get("angle", 45)
     font_size = kwargs.get("font_size", 42)
     opacity = kwargs.get("opacity", 0.15)
     color = kwargs.get("color", (0.55, 0.55, 0.55))
-    dst_path = kwargs.get("dst_path")
+    dst_path = resolve_output_path(src_path, kwargs.get("dst_path"))
+    dst_real = ensure_distinct_paths(src_path, dst_path)
 
     find_chinese_font()
-
-    if dst_path is None:
-        base, ext = os.path.splitext(src_path)
-        dst_path = f"{base}_水印版{ext}"
 
     reader = PdfReader(src_path)
     writer = PdfWriter()
@@ -145,8 +195,7 @@ def add_watermark(src_path, text, **kwargs):
         page.merge_page(wm_page)
         writer.add_page(page)
 
-    with open(dst_path, "wb") as f:
-        writer.write(f)
+    write_atomically(writer, dst_real)
 
     return dst_path
 
@@ -184,16 +233,20 @@ def main():
     # 解析颜色（暂不暴露为 CLI 参数，保持简洁）
     color = (0.55, 0.55, 0.55)
 
-    dst = add_watermark(
-        args.input,
-        args.text,
-        mode=args.mode,
-        angle=args.angle,
-        font_size=args.font_size,
-        opacity=args.opacity,
-        color=color,
-        dst_path=args.output,
-    )
+    try:
+        dst = add_watermark(
+            args.input,
+            args.text,
+            mode=args.mode,
+            angle=args.angle,
+            font_size=args.font_size,
+            opacity=args.opacity,
+            color=color,
+            dst_path=args.output,
+        )
+    except ValueError as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        sys.exit(1)
 
     print(f"✅ 水印添加完成！")
     print(f"   输出: {dst}")

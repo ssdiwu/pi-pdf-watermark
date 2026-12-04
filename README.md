@@ -13,7 +13,7 @@ English | [简体中文](./README-zh.md)
 - **Fully customizable**: Text content, rotation angle, font size, opacity, color
 - **Auto page-size detection**: Handles A4, Letter, and any custom page dimensions
 - **Cross-platform**: Auto-detects Chinese fonts on macOS / Linux / Windows
-- **Defaults to a new file**: Without `-o` it writes `原文件名_水印版.pdf`. It does not yet refuse an output path that resolves to the input, and the write is not atomic — don't point `-o` at the input or any file you need to keep
+- **Defaults to a new file**: Without `-o` it writes `原文件名_水印版.pdf`. Input and output are resolved to their real absolute paths and compared; when they point at the same file (symlinks and `..` included) the script stops with a “input and output are the same path” error and writes nothing. Writes go to a temporary file in the target directory and are moved into place atomically
 
 ## 🚀 Install
 
